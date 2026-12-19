@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light dark">
+<script>
+(function () {
+  const KEY = 'ai-chat-theme-mode';
+  const media = window.matchMedia('(prefers-color-scheme: light)');
+  let mode = 'auto';
+  try { mode = localStorage.getItem(KEY) || 'auto'; } catch (e) {}
+  if (!['auto', 'light', 'dark'].includes(mode)) mode = 'auto';
+  function apply() {
+    const light = mode === 'light' || (mode === 'auto' && media.matches);
+    const root = document.documentElement;
+    root.classList.toggle('light-theme', light);
+    root.style.colorScheme = light ? 'light' : 'dark';
+    root.dataset.themeMode = mode;
+  }
+  window.setCherryTheme = function (value) {
+    mode = ['auto', 'light', 'dark'].includes(value) ? value : 'auto';
+    try { localStorage.setItem(KEY, mode); } catch (e) {}
+    apply();
+  };
+  media.addEventListener('change', () => { if (mode === 'auto') apply(); });
+  document.addEventListener('DOMContentLoaded', () => {
+    const select = document.getElementById('uiThemeMode');
+    if (!select) return;
+    select.value = mode;
+    select.addEventListener('input', e => e.stopPropagation());
+    select.addEventListener('change', e => {
+      e.stopPropagation();
+      window.setCherryTheme(select.value);
+    });
+  });
+  apply();
+})();
+</script>
+<title>AI对话助手</title>
+<link rel="icon" type="image/x-icon" href="/logo.ico">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="bg-layer" id="bgLayer" aria-hidden="true"></div>
+<!-- 8 个边缘/角落缩放手柄：拖边缩放与边缘吸附交给系统原生处理 -->
+<div class="rz rz-top" data-resize="12"></div>
+<div class="rz rz-bottom" data-resize="15"></div>
+<div class="rz rz-left" data-resize="10"></div>
+<div class="rz rz-right" data-resize="11"></div>
+<div class="rz rz-tl" data-resize="13"></div>
+<div class="rz rz-tr" data-resize="14"></div>
+<div class="rz rz-bl" data-resize="16"></div>
+<div class="rz rz-br" data-resize="17"></div>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"><img src="/logo.ico" alt=""></span>
+      <span class="brand-text">
+        <span class="brand-name">AI 对话助手</span>
+        <span class="ver" id="ver">V1.0.1</span>
+      </span>
+    </div>
+
+    <button class="icon-btn menu-btn" id="btnMenu" aria-label="打开会话列表" aria-controls="sidebar" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+
+    <div class="top-status">
+      <span class="dot" id="connDot"></span><span id="connText">就绪</span>
+      <span class="speed-chip" id="speedChip" hidden title="实时生成速度"></span>
+      <span class="perf-info" id="perfInfo" hidden title="本机实时性能（仅本地模型接口显示）"></span>
+      <button class="quota-chip" id="quotaChip" type="button" hidden title="点击刷新额度"></button>
+    </div>
+    <span class="win-ctrl-sep" aria-hidden="true"></span>
+    <button class="win-btn" id="btnWinMin" title="最小化" aria-label="最小化">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3.5 12.5h9"/></svg>
+    </button>
+    <button class="win-btn" id="btnWinMax" title="最大化 / 还原" aria-label="最大化">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></svg>
+    </button>
+    <button class="win-btn win-close" id="btnWinClose" title="关闭" aria-label="关闭">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+    </button>
+  </header>
+
+  <div class="app-body">
+    <nav class="tabs shell-navigation" aria-label="主导航">
+      <button class="nav-toggle" id="navToggle" type="button" title="展开侧边栏菜单" aria-label="展开侧边栏菜单" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-5 6 5 6"/></svg>
+        <span class="nav-toggle-text">收起</span>
+      </button>
+      <button class="tab active" data-view="chat" title="对话" aria-label="对话">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z"/><path d="M8 9h8M8 13h5"/></svg>
+        <span class="tab-label">对话</span>
+      </button>
+      <button class="tab" data-view="skills" title="技能" aria-label="技能">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.7 4.3L6 9l4.3 1.7L12 15l1.7-4.3L18 9l-4.3-1.7Z"/><path d="m5 15-.9 2.1L2 18l2.1.9L5 21l.9-2.1L8 18l-2.1-.9ZM19 14l-.7 1.3L17 16l1.3.7L19 18l.7-1.3L21 16l-1.3-.7Z"/></svg>
+        <span class="tab-label">技能</span><span class="tab-num" id="skillCount">0</span>
+      </button>
+      <button class="tab" data-view="sandbox" title="文件沙盒" aria-label="文件沙盒">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5Z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/><path d="m7.5 5.2 9 4.5"/></svg>
+        <span class="tab-label">沙盒</span><span class="tab-num" id="sbCount">0</span>
+      </button>
+      <button class="tab" data-view="logs" title="日志" aria-label="日志">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>
+        <span class="tab-label">日志</span>
+      </button>
+      <button class="tab" data-view="settings" title="设置" aria-label="设置">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M1 14h6M9 8h6M17 16h6"/></svg>
+        <span class="tab-label">设置</span>
+      </button>
+      <button class="tab" data-view="manual" title="使用手册" aria-label="使用手册">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/><path d="M8 7h8M8 11h6"/></svg>
+        <span class="tab-label">手册</span>
+      </button>
+    </nav>
+    <div class="workspace">
+  <section class="view active" id="view-chat">
+    <aside class="sidebar" id="sidebar">
+      <button class="btn-new" id="btnNew">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        新对话
+      </button>
+      <div class="sidebar-label">最近对话</div>
+      <div class="sess-list" id="sessList"></div>
+      <div class="sidebar-foot">
+        <div class="model-chip" title="当前模型">
+          <span class="model-dot" aria-hidden="true"></span>
+          <span class="model-name" id="sidebarModel">未配置模型</span>
+        </div>
+      </div>
+      <div class="sidebar-resizer" id="sidebarResizer" role="separator" aria-label="调整最近对话栏宽度" aria-orientation="vertical" aria-valuemin="200" aria-valuemax="360" aria-valuenow="275" tabindex="0" title="拖动调整宽度，双击恢复默认"></div>
+    </aside>
+    <div class="scrim" id="sidebarScrim" hidden></div>
+
+    <main class="chat-main">
+      <div class="chat-head">
+        <div class="chat-head-text">
+          <h1 id="chatTitle">新对话</h1>
+          <span class="chat-sub" id="chatSub">输入消息开始，或试试下方示例</span>
+        </div>
+        <span class="shortcut"><kbd>Ctrl</kbd><kbd>K</kbd> 新对话</span>
+      </div>
+
+      <div class="chat-files" id="chatFiles" hidden>
+        <button class="cf-toggle" id="btnCfToggle" type="button" title="收起 / 展开本对话文件">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.5 12.5 21a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L16 7"/></svg>
+          <span>本对话文件</span><span class="cf-num" id="cfCount">0</span>
+          <svg class="cf-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m4 6 4 4 4-4"/></svg>
+        </button>
+        <div class="cf-strip" id="cfList"></div>
+        <button class="mini-btn cf-all" id="btnCfSandbox" type="button">打开沙盒</button>
+      </div>
+
+      <div class="chat-scroll" id="chatScroll">
+        <div class="chat-empty" id="chatEmpty">
+          <div class="empty-glyph" aria-hidden="true"><img src="/logo.ico" alt=""></div>
+          <h2>今天想聊点什么？</h2>
+          <p>支持联网搜索与本地技能调用</p>
+          <div class="suggests">
+            <button class="suggest" data-prompt="用通俗的语言解释一下大模型是如何处理上下文的">解释一下大模型如何处理上下文</button>
+            <button class="suggest" data-prompt="帮我写一个 Python 脚本，批量重命名文件夹里的图片">写一个批量重命名脚本</button>
+            <button class="suggest" data-prompt="帮我制定一个为期两周的学习计划，每天 1 小时">制定一个两周学习计划</button>
+            <button class="suggest" data-prompt="联网搜索今天 AI 领域的重要新闻并总结">搜索最新的 AI 新闻</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="composer-wrap">
+        <div class="composer">
+          <div class="skill-chips attach" id="fileChips" hidden></div>
+          <div class="skill-chips" id="skillChips" hidden></div>
+          <textarea id="input" rows="1" placeholder="输入消息…" aria-label="消息输入框"></textarea>
+          <div class="composer-bar">
+            <div class="composer-left">
+              <button class="model-pick" id="filePickBtn" title="上传照片或文件">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4m0 0L8 8m4-4 4 4"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+                <span>附件</span>
+              </button>
+              <button class="model-pick" id="skillPick" aria-haspopup="listbox" aria-expanded="false" title="调用技能">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                <span>技能</span>
+              </button>
+              <button class="model-pick" id="modelPick" aria-haspopup="listbox" aria-expanded="false" title="切换模型">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/></svg>
+                <span id="composerModel">未配置模型</span>
+                <svg class="mp-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <button class="model-pick mode-pick" id="modePick" type="button" aria-haspopup="listbox" aria-expanded="false" title="选择权限模式">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 19 6v5.2c0 4.3-2.9 7.6-7 9.3-4.1-1.7-7-5-7-9.3V6l7-2.5Z"/><path d="m9 11.8 2 2 4-4"/></svg>
+                <span id="composerMode">先询问</span>
+                <svg class="mp-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <span class="composer-hint">Enter 发送 · Shift + Enter 换行</span>
+            </div>
+            <button class="btn-send btn-unload" id="btnUnload" aria-label="卸载本地模型" title="卸载本地模型：从显存/内存释放，模型文件保留">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5"/><path d="m14 8 4 4-4 4"/><path d="M9 12h9"/></svg>
+            </button>
+            <button class="btn-send" id="btnSend" aria-label="发送消息">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+            </button>
+            <button class="btn-send btn-stop" id="btnStop" aria-label="停止生成" hidden title="停止生成">
+              <svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>
+            </button>
+          </div>
+          <div class="model-pop" id="modelPop" hidden>
+            <div class="mp-head"><span>选择模型</span><button class="mp-refresh" id="mpRefresh">刷新</button></div>
+            <div class="mp-tabs" id="mpTabs"></div>
+            <div class="mp-list" id="modelList" role="listbox" aria-label="可用模型"></div>
+            <div class="mp-foot" id="mpFoot"></div>
+          </div>
+          <div class="model-pop" id="skillPop" hidden>
+            <div class="mp-head"><span>调用技能</span><button class="mp-refresh" id="skillRefresh">刷新</button></div>
+            <div class="mp-list" id="skillList" role="listbox" aria-label="可用技能"></div>
+            <div class="mp-foot" id="skillFoot">选中的技能会随下一条消息一起发送</div>
+          </div>
+          <div class="model-pop mode-pop" id="modePop" hidden>
+            <div class="mp-head"><span>权限模式</span><span class="mode-head-hint">自动保存，下一条消息生效</span></div>
+            <div class="mp-list" id="modeList" role="listbox" aria-label="权限模式"></div>
+            <div class="mp-foot" id="modeFoot">高风险操作（删除、格式化、卸载等）始终需要确认</div>
+          </div>
+          <input type="file" id="fileInput" multiple hidden
+                 accept="image/*,.txt,.md,.markdown,.json,.csv,.log,.py,.js,.ts,.html,.css,.xml,.yaml,.yml,.ini,.toml,.sql,.bat,.ps1">
+        </div>
+      </div>
+    </main>
+  </section>
+
+  <section class="view" id="view-skills">
+    <div class="page">
+      <div class="panel-head">
+        <div><h2>技能库</h2><p>市场一键安装，或从本地文件夹 / ZIP / .md 文件导入；对话中由 AI 按需调用</p></div>
+        <div class="head-actions">
+          <button class="btn primary" id="btnSkillNew">新建技能</button>
+          <button class="btn" id="btnImport">导入文件夹</button>
+          <button class="btn" id="btnImportZip">导入 ZIP</button>
+          <button class="btn" id="btnImportFile" title="只导入单个 SKILL.md；技能自带的 references、templates 等资源文件不会带入，带资源的技能请用「导入文件夹」或「导入 ZIP」">导入 .md</button>
+        </div>
+      </div>
+      <div class="seg" id="skillSeg" role="tablist">
+        <button class="seg-btn active" data-skills-tab="installed" role="tab" aria-selected="true">已安装 <span class="seg-num" id="installedCount">0</span></button>
+        <button class="seg-btn" data-skills-tab="market" role="tab" aria-selected="false">插件市场 <span class="seg-num" id="marketCount">0</span></button>
+      </div>
+      <div class="import-preview" id="importPreview" hidden></div>
+      <div class="skills-pane" id="installedPane">
+        <div class="skill-groups" id="skillGroups"></div>
+      </div>
+      <div class="skills-pane" id="marketPane" hidden>
+        <div class="market-toolbar">
+          <select id="marketSource" aria-label="插件市场来源"></select>
+          <input id="marketSearch" placeholder="搜索插件名称或描述…" aria-label="搜索插件">
+          <span class="hint" id="marketHint">内置插件，一键安装到本地技能库</span>
+          <button class="btn ghost" id="btnAddMarket">添加市场</button>
+          <button class="btn ghost" id="btnRemoveMarket" hidden>移除</button>
+        </div>
+        <div class="market-grid" id="marketGrid"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" id="view-sandbox">
+    <div class="page">
+      <div class="panel-head">
+        <div><h2>文件沙盒</h2><p>AI 生成的 Word / PPT / Excel 和文本文件都先放在这里，不会写入你的电脑目录；确认后再另存到指定位置</p></div>
+        <div class="head-actions">
+          <button class="btn" id="btnSbRefresh">刷新</button>
+          <button class="btn primary" id="btnSbCleanup">立即清理</button>
+        </div>
+      </div>
+      <div class="sb-stats" id="sbStats"></div>
+      <div class="sb-list" id="sbList"></div>
+      <div class="empty-note" id="sbEmpty" hidden>沙盒还是空的。让 AI 生成一份 Word、PPT、Excel 或文本文档试试。</div>
+      <div class="sb-foot hint" id="sbDir"></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-logs">
+    <div class="page page-wide">
+      <div class="panel-head">
+        <div><h2>运行日志</h2><p>实时显示运行状态与错误，便于排查</p></div>
+        <button class="btn" id="btnClearLog">清空视图</button>
+      </div>
+      <div class="log-box" id="logBox"></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-settings">
+    <div class="page">
+      <div class="panel-head"><div><h2>设置</h2><p>兼容 OpenAI 格式的任意接口</p></div></div>
+      <div class="settings-form">
+        <section class="card">
+          <div class="card-head-row">
+            <h3 class="card-title">模型接入 <span class="hint">已建立的连接</span></h3>
+            <div style="display:flex;gap:6px">
+              <button class="btn primary mini" id="btnConnAdd">新增接口</button>
+            </div>
+          </div>
+          <div class="conn-tabs" id="connTabs"></div>
+          <div class="conn-list" id="connList"></div>
+        </section>
+
+        <section class="card">
+          <h3 class="card-title">人设与生成参数</h3>
+          <label>人设 / 系统提示词<textarea id="cfgPrompt" rows="3"></textarea></label>
+          <div class="grid2">
+            <label>温度 <span class="hint">0 稳定，越高越发散</span><input id="cfgTemp" type="number" step="0.1" min="0" max="2"></label>
+            <label>最大输出 token<input id="cfgMax" type="number" min="256"></label>
+          </div>
+          <label>上下文预算 <span class="hint">超出后省略最早对话并附提要。建议：64k 云端模型 30000–50000，本地 8k/16k 模型保持 12000 或更低；0 = 不限制</span><input id="cfgHistory" type="number" min="0" step="1000" placeholder="12000"></label>
+        </section>
+
+        <section class="card">
+          <h3 class="card-title">权限模式 <span class="hint">对之后发送的消息生效</span></h3>
+          <label>默认模式 <span class="hint">也可以随时在输入框工具栏快速切换</span>
+            <select id="cfgChatMode">
+              <option value="chat">仅聊天 — 只对话，不生成文件、不执行本机操作</option>
+              <option value="ask">先询问 — 执行本机命令前先征求你的同意（推荐）</option>
+              <option value="read">只读 — 只做只读查询与方案，不修改任何东西</option>
+              <option value="auto">自动 — 自动生成沙盒文件并执行命令，高危仍确认</option>
+            </select>
+          </label>
+          <details class="tool-card">
+            <summary>四种模式分别能做什么</summary>
+            <pre class="tres">仅聊天：不提供沙盒生成、写卡、安装/命令工具，只能对话与搜索
+先询问：沙盒生成照常；执行本机命令或安装软件前每次都弹窗确认
+只读：只放行只读查询命令（列目录、查版本等），不安装、不修改
+自动：低/中风险命令直接执行；删除、格式化、卸载等仍要确认</pre>
+          </details>
+        </section>
+
+        <section class="card">
+          <h3 class="card-title">界面字号</h3>
+          <label class="bg-clarity">
+            <span class="bg-clarity-head">
+              <span>文字大小 <span class="hint">只放大文字，布局不变；拖动即时预览，保存后永久生效</span></span>
+              <span class="hint" id="uiScaleVal">100%</span>
+            </span>
+            <input type="range" id="uiScale" min="90" max="150" step="10" value="100">
+          </label>
+        </section>
+
+        <section class="card">
+          <h3 class="card-title">背景外观</h3>
+          <label class="theme-mode-control">主题模式 <span class="hint">立即生效并自动保存</span>
+            <select id="uiThemeMode" aria-label="主题模式">
+              <option value="auto">跟随系统</option>
+              <option value="light">浅色</option>
+              <option value="dark">深色</option>
+            </select>
+          </label>
+          <div class="bg-grid" id="bgGrid">
+            <button class="bg-opt active" data-bg="default" aria-pressed="true"><span class="bg-swatch bg-default"></span><span class="bg-name">墨玉</span></button>
+            <button class="bg-opt" data-bg="night" aria-pressed="false"><span class="bg-swatch bg-night"></span><span class="bg-name">静夜</span></button>
+            <button class="bg-opt" data-bg="sand" aria-pressed="false"><span class="bg-swatch bg-sand"></span><span class="bg-name">暖砂</span></button>
+            <button class="bg-opt" data-bg="mist" aria-pressed="false"><span class="bg-swatch bg-mist"></span><span class="bg-name">青雾</span></button>
+            <button class="bg-opt" data-bg="grid" aria-pressed="false"><span class="bg-swatch bg-pattern"></span><span class="bg-name">细格</span></button>
+            <button class="bg-opt" data-bg="custom" aria-pressed="false"><span class="bg-swatch bg-custom" id="bgCustomSwatch"></span><span class="bg-name">自定义图片</span></button>
+          </div>
+          <div class="bg-upload">
+            <button class="btn" id="btnBgUpload">上传背景图片</button>
+            <button class="btn ghost" id="btnBgClear" disabled>清除图片</button>
+            <span class="hint">图片只保存在本机，不会上传</span>
+          </div>
+          <label class="bg-clarity">
+            <span class="bg-clarity-head">
+              <span>背景清晰度 <span class="hint">仅自定义图片生效</span></span>
+              <span class="hint" id="bgClarityVal">60%</span>
+            </span>
+            <input type="range" id="bgClarity" min="0" max="100" step="1" value="60">
+          </label>
+          <label class="bg-clarity">
+            <span class="bg-clarity-head">
+              <span>背景磨砂 <span class="hint">虚化 + 雾面</span></span>
+              <span class="hint" id="bgFrostVal">30%</span>
+            </span>
+            <input type="range" id="bgFrost" min="0" max="100" step="1" value="30">
+          </label>
+          <label class="bg-clarity">
+            <span class="bg-clarity-head">
+              <span>面板通透度 <span class="hint">需选择非默认背景</span></span>
+              <span class="hint" id="panelAlphaVal">60%</span>
+            </span>
+            <input type="range" id="panelAlpha" min="0" max="100" step="1" value="60">
+          </label>
+          <input type="file" id="bgFile" accept="image/*" hidden>
+        </section>
+
+        <section class="card">
+          <h3 class="card-title">文件沙盒 <span class="hint">AI 生成的文件统一先放沙盒，不直接写电脑目录</span></h3>
+          <label>自动删除 <span class="hint">按文件生成时间计算；单个文件可在沙盒页标「永久保留」</span>
+            <select id="cfgSbRetain">
+              <option value="7">7 天后自动删除</option>
+              <option value="14">14 天后自动删除</option>
+              <option value="30">30 天后自动删除</option>
+              <option value="0">永不自动删除</option>
+              <option value="custom">自定义天数…</option>
+            </select>
+            <input id="cfgSbRetainDays" type="number" min="1" max="3650" placeholder="自定义保留天数" hidden>
+          </label>
+          <div class="grid2">
+            <label>总量上限（MB） <span class="hint">0 = 不限制</span><input id="cfgSbMaxMb" type="number" min="0" step="50"></label>
+            <label>文件数上限 <span class="hint">0 = 不限制</span><input id="cfgSbMaxFiles" type="number" min="0" step="10"></label>
+          </div>
+          <p class="hint">超出上限后从最早生成的文件开始清理；标了「永久保留」的文件不会被自动删除。想全部保留就选「永不自动删除」并把两个上限都设为 0。</p>
+        </section>
+
+        <section class="card">
+          <h3 class="card-title">联网搜索</h3>
+          <label>搜索服务
+            <select id="cfgProvider">
+              <option value="bing">必应（免 Key，推荐）</option>
+              <option value="tavily">Tavily（需 Key，质量更稳）</option>
+              <option value="duckduckgo">DuckDuckGo（免 Key，可能连不上）</option>
+            </select>
+            <span class="hint">默认「必应」无需配置即可使用；Tavily 搜索质量更好，可自愿填写。</span>
+          </label>
+          <label>Tavily API Key <span class="hint">仅选择 Tavily 时填写</span><input id="cfgSearchKey" type="password" placeholder="tvly-..."></label>
+        </section>
+
+        <section class="card">
+          <h3 class="card-title">插件市场</h3>
+          <label>三方市场清单 <span class="hint">每行一个 JSON 地址</span>
+            <textarea id="cfgMarkets" rows="3" placeholder="https://example.com/market.json"></textarea>
+          </label>
+          <p class="hint">清单格式：<code>{"name":"团队市场","items":[{"name":"技能名","description":"说明","category":"写作","url":"SKILL.md 地址"}]}</code>，也可直接使用数组。url 也可以是技能 ZIP 包地址（*.zip），这样 references、templates 等资源文件会一并安装。安装时会下载对应文件，请只添加可信来源。</p>
+        </section>
+
+        <div class="settings-actions">
+          <button class="btn primary" id="btnSave">保存设置</button>
+          <button class="btn danger" id="btnWipeSessions">清空全部会话</button>
+          <button class="btn danger ghost" id="btnWipeKeys">清空全部密钥</button>
+          <span class="save-note" id="saveNote"></span>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="view" id="view-manual">
+    <iframe src="manual.html" title="使用手册" style="flex:1;width:100%;height:100%;border:0;display:block"></iframe>
+  </section>
+    </div>
+  </div>
+
+<div class="mask" id="uiConfirmMask" hidden onclick="if(event.target===this)uiConfirmResolve(false)">
+  <div class="dialog" role="dialog" aria-modal="true">
+    <div class="dialog-head"><h3 id="ucTitle">确认</h3></div>
+    <div class="dialog-body" id="ucBody"></div>
+    <div class="dialog-foot" id="ucFoot"></div>
+  </div>
+</div>
+<div class="mask" id="uiPromptMask" hidden onclick="if(event.target===this)uiPromptResolve(false)">
+  <div class="dialog dialog-sm" role="dialog" aria-modal="true">
+    <div class="dialog-head"><h3 id="upTitle">输入</h3></div>
+    <div class="dialog-body"><label class="prompt-label" id="upLabel"></label><input id="upInput"></div>
+    <div class="dialog-foot">
+      <button class="btn ghost" onclick="uiPromptResolve(false)">取消</button>
+      <button class="btn accent" id="upOk" onclick="uiPromptResolve(true)">确定</button>
+    </div>
+  </div>
+</div>
+<div class="mask" id="skillEditorMask" hidden onclick="if(event.target===this)closeSkillEditor()">
+  <div class="dialog dialog-lg" role="dialog" aria-modal="true" aria-labelledby="seTitle">
+    <div class="dialog-head"><h3 id="seTitle">编辑技能</h3></div>
+    <div class="dialog-body se-form">
+      <div class="grid2">
+        <label>名称<input id="seName" placeholder="技能名称"></label>
+        <label>分类<select id="seCat"></select></label>
+      </div>
+      <label>描述<input id="seDesc" placeholder="一句话说明何时使用该技能"></label>
+      <p class="hint" id="seFiles" hidden></p>
+      <label>内容 <span class="hint">SKILL.md 正文，支持 Markdown</span><textarea id="seBody" spellcheck="false"></textarea></label>
+    </div>
+    <div class="dialog-foot">
+      <button class="btn ghost" onclick="closeSkillEditor()">取消</button>
+      <button class="btn primary" id="seSave">保存</button>
+    </div>
+  </div>
+</div>
+<div class="mask" id="connMask" hidden onclick="if(event.target===this)closeConnEditor()">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="connEditTitle">
+    <div class="dialog-head"><h3><span id="connEditTitle">编辑连接</span> <span class="hint" id="connEditName"></span></h3></div>
+    <div class="dialog-body se-form">
+      <label>接口类型 <span class="hint" id="provTip"></span>
+        <select id="cfgProviderType" aria-label="接口类型"></select>
+      </label>
+      <label>接口地址 <span class="hint">Base URL，结尾不要带 /</span>
+        <input id="cfgBase" placeholder="https://api.deepseek.com/v1"></label>
+      <label>API 密钥<input id="cfgKey" type="password" placeholder="sk-..."></label>
+      <label>模型名 <span class="hint">先点「检测模型」拉列表，列表里没有就选「手动输入…」</span>
+        <div class="model-row">
+          <select id="cfgModelSel" aria-label="可用模型"></select>
+          <button class="btn" id="btnModels" type="button">检测模型</button>
+        </div>
+        <input id="cfgModel" placeholder="手动输入模型名" hidden>
+        <span class="hint" id="modelHint"></span>
+      </label>
+    </div>
+    <div class="dialog-foot">
+      <button class="btn ghost" id="btnConnCancel" type="button">取消</button>
+      <button class="btn ghost" id="btnConnTest" type="button">测试连接</button>
+      <button class="btn primary" id="btnConnSave" type="button">确定</button>
+    </div>
+  </div>
+</div>
+<div class="imgview" id="imgView" hidden><img alt=""></div>
+<div class="grain" aria-hidden="true"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+</div>
+<script src="/app.js"></script>
+<script>
+(function () {
+  const panel = document.getElementById('sidebar');
+  const grip = document.getElementById('sidebarResizer');
+  if (!panel || !grip) return;
+  const KEY = 'ai-chat-sidebar-width';
+  const MIN = 200, MAX = 360;
+  let saved = 0;
+  try { saved = parseInt(localStorage.getItem(KEY) || '0', 10); } catch (e) {}
+  let width = saved || Math.round(panel.getBoundingClientRect().width);
+  const clamp = value => Math.max(MIN, Math.min(MAX, Math.round(value)));
+  function apply(value, persist) {
+    width = clamp(value);
+    document.documentElement.style.setProperty('--topic-sidebar-width', width + 'px');
+    grip.setAttribute('aria-valuenow', String(width));
+    if (persist) {
+      try { localStorage.setItem(KEY, String(width)); } catch (e) {}
+    }
+  }
+  if (saved) apply(saved, false);
+  let dragging = false, startX = 0, startWidth = 0;
+  grip.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || window.matchMedia('(max-width: 880px)').matches) return;
+    e.preventDefault();
+    dragging = true;
+    startX = e.clientX;
+    startWidth = panel.getBoundingClientRect().width;
+    grip.setPointerCapture(e.pointerId);
+    document.body.classList.add('sidebar-resizing');
+  });
+  grip.addEventListener('pointermove', e => {
+    if (dragging) apply(startWidth + e.clientX - startX, false);
+  });
+  function stop(e) {
+    if (!dragging) return;
+    dragging = false;
+    if (grip.hasPointerCapture(e.pointerId)) grip.releasePointerCapture(e.pointerId);
+    document.body.classList.remove('sidebar-resizing');
+    apply(width, true);
+  }
+  grip.addEventListener('pointerup', stop);
+  grip.addEventListener('pointercancel', stop);
+  grip.addEventListener('dblclick', () => apply(window.innerWidth <= 1080 ? 230 : 275, true));
+  grip.addEventListener('keydown', e => {
+    let next = width;
+    if (e.key === 'ArrowLeft') next -= e.shiftKey ? 50 : 10;
+    else if (e.key === 'ArrowRight') next += e.shiftKey ? 50 : 10;
+    else if (e.key === 'Home') next = MIN;
+    else if (e.key === 'End') next = MAX;
+    else return;
+    e.preventDefault();
+    apply(next, true);
+  });
+})();
+</script>
+</body>
+</html>

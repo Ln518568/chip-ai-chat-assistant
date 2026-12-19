@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light dark">
+<script>
+(function () {
+  const KEY = 'ai-chat-theme-mode';
+  const media = window.matchMedia('(prefers-color-scheme: light)');
+  let mode = 'auto';
+  try { mode = localStorage.getItem(KEY) || 'auto'; } catch (e) {}
+  if (!['auto', 'light', 'dark'].includes(mode)) mode = 'auto';
+  function apply() {
+    const light = mode === 'light' || (mode === 'auto' && media.matches);
+    const root = document.documentElement;
+    root.classList.toggle('light-theme', light);
+    root.style.colorScheme = light ? 'light' : 'dark';
+    root.dataset.themeMode = mode;
+  }
+  window.setCherryTheme = function (value) {
+    mode = ['auto', 'light', 'dark'].includes(value) ? value : 'auto';
+    try { localStorage.setItem(KEY, mode); } catch (e) {}
+    apply();
+  };
+  media.addEventListener('change', () => { if (mode === 'auto') apply(); });
+  apply();
+})();
+</script>
+<title>连接管理</title>
+<link rel="icon" type="image/x-icon" href="/logo.ico">
+<link rel="stylesheet" href="/style.css">
+<script>
+/* 带 mode 打开时用对话框式小窗：只显示表单，不显示列表和顶栏 */
+if (new URLSearchParams(location.search).get('mode')) document.documentElement.classList.add('form-mode');
+</script>
+</head>
+<body>
+<div class="app conn-app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"><img src="/logo.ico" alt=""></span>
+      <span class="brand-text"><span class="brand-name">连接管理</span><span class="ver">独立窗口</span></span>
+    </div>
+    <div class="top-status">
+      <button class="btn ghost mini" id="btnRefresh">刷新列表</button>
+      <span class="hint" id="connHint"></span>
+    </div>
+  </header>
+  <section class="view active">
+    <div class="page">
+      <div class="panel-head">
+        <div><h2>已建立的连接</h2><p>在这里增删改接口，主窗口的模型列表会自动同步</p></div>
+        <button class="btn primary mini" id="btnAdd">新增接口</button>
+      </div>
+      <div class="settings-form">
+        <section class="card" id="listCard">
+          <div class="conn-tabs" id="connTabs"></div>
+          <div class="conn-list" id="connList"></div>
+        </section>
+        <section class="card" id="editCard" hidden>
+          <h3 class="card-title"><span id="editTitle">编辑连接</span> <span class="hint" id="editName"></span></h3>
+          <label>接口类型 <span class="hint" id="provTip"></span>
+            <select id="cfgProviderType"></select>
+          </label>
+          <label>接口地址 <span class="hint">Base URL，结尾不要带 /</span><input id="cfgBase" placeholder="https://api.deepseek.com/v1"></label>
+          <label>API 密钥<input id="cfgKey" type="password" placeholder="sk-..."></label>
+          <label>模型名 <span class="hint">点「检测模型」拉列表，或手动输入</span>
+            <div class="model-row">
+              <select id="cfgModelSel"></select>
+              <button class="btn" id="btnModels">检测模型</button>
+            </div>
+            <input id="cfgModel" placeholder="手动输入模型名" hidden>
+            <span class="hint" id="modelHint"></span>
+          </label>
+          <div class="model-actions">
+            <button class="btn primary" id="btnSave">保存连接</button>
+            <button class="btn ghost" id="btnTest">测试连接</button>
+            <button class="btn ghost" id="btnCancel">取消</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </section>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="mask" id="confirmMask" hidden>
+  <div class="dialog dialog-sm" role="dialog" aria-modal="true">
+    <div class="dialog-head"><h3 id="confirmTitle">确认</h3></div>
+    <div class="dialog-body" id="confirmBody"></div>
+    <div class="dialog-foot">
+      <button class="btn ghost" id="confirmCancel">取消</button>
+      <button class="btn danger" id="confirmOk">确认删除</button>
+    </div>
+  </div>
+</div>
+<script src="/connections.js"></script>
+</body>
+</html>

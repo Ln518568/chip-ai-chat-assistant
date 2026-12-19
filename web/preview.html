@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>文件预览</title>
+<link rel="stylesheet" href="preview.css">
+</head>
+<body>
+<header class="pv-bar">
+  <span class="pv-ic" id="pvIc">FILE</span>
+  <span class="pv-title">
+    <b id="pvName">文件预览</b>
+    <i id="pvSub"></i>
+  </span>
+  <span class="pv-actions">
+    <button id="btnOpen" type="button" title="用系统默认程序打开（可编辑）">用默认程序打开</button>
+    <button id="btnSave" type="button" title="另存为到指定位置">另存为</button>
+    <button id="btnReload" type="button" title="重新读取文件内容">刷新</button>
+  </span>
+</header>
+<main id="pvBody">
+  <div class="pv-loading">正在读取文件…</div>
+</main>
+<footer id="pvTabs" hidden></footer>
+<div id="pvToast" class="pv-toast" hidden></div>
+<script src="preview.js"></script>
+</body>
+</html>

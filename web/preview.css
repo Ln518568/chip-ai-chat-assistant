@@ -1,0 +1,116 @@
+/* 文件预览窗口：顶部工具条 + 内容区（Excel 网格 / Word 纸面 / 文本 / 图片） */
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  display:flex;flex-direction:column;background:#e9ecf1;color:#23272e;overflow:hidden;
+  font:14px/1.7 "Microsoft YaHei UI","Microsoft YaHei","Segoe UI",system-ui,sans-serif;
+}
+
+/* ---------- 顶部工具条 ---------- */
+.pv-bar{
+  flex:0 0 auto;display:flex;align-items:center;gap:10px;height:52px;padding:0 14px;
+  background:#141a26;color:#e8ecf6;border-bottom:1px solid rgba(148,163,204,.14);
+}
+.pv-ic{
+  flex:0 0 auto;width:34px;height:34px;border-radius:8px;display:grid;place-items:center;
+  font-size:10px;font-weight:700;letter-spacing:.3px;
+}
+.pv-title{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.pv-title b{
+  font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.pv-title i{font-style:normal;font-size:11px;color:#75819e}
+.pv-actions{flex:0 0 auto;display:flex;gap:8px}
+.pv-actions button{
+  height:30px;padding:0 12px;border:1px solid rgba(165,180,220,.22);border-radius:8px;
+  background:rgba(255,255,255,.04);color:#cfd6e4;font-size:12px;cursor:pointer;
+  transition:background .15s,border-color .15s,color .15s;
+}
+.pv-actions button:hover{background:rgba(255,255,255,.09);border-color:rgba(165,180,220,.4);color:#fff}
+
+/* ---------- 内容区 ---------- */
+#pvBody{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
+.pv-loading,.pv-empty{
+  flex:1;display:grid;place-items:center;color:#6b7484;font-size:13px;padding:40px;text-align:center;
+}
+.pv-empty .box{max-width:420px;line-height:2}
+.pv-empty b{display:block;font-size:15px;color:#333a46;margin-bottom:6px}
+.pv-empty .hint{color:#8a93a3;font-size:12px}
+.pv-open-btn{
+  height:34px;padding:0 16px;border:1px solid #c6cdd8;border-radius:8px;background:#fff;
+  color:#2a3140;font-size:13px;cursor:pointer;transition:background .15s,border-color .15s;
+}
+.pv-open-btn:hover{background:#f4f6f9;border-color:#aeb8c6}
+
+/* Excel：整页白底网格 */
+.sheet-wrap{flex:1;min-height:0;overflow:auto;background:#fff}
+.sheet-wrap table{border-collapse:collapse;table-layout:fixed;font-size:12.5px}
+.sheet-wrap th,.sheet-wrap td{
+  border:1px solid #d6dbe4;padding:3px 6px;height:26px;line-height:1.5;
+  overflow:hidden;vertical-align:middle;
+}
+.sheet-wrap .colhead th{
+  position:sticky;top:0;z-index:3;background:#f3f5f8;color:#7a8496;
+  font-weight:400;font-size:11px;text-align:center;padding:0;
+}
+.sheet-wrap .rowhead{
+  position:sticky;left:0;z-index:2;background:#f3f5f8;color:#7a8496;
+  font-weight:400;font-size:11px;text-align:center;padding:0;
+}
+.sheet-wrap .colhead .corner{z-index:4;left:0}
+.sheet-wrap td[style*="background"]{outline:1px solid rgba(0,0,0,.02)}
+
+/* Excel：底部 sheet 标签 */
+#pvTabs{
+  flex:0 0 auto;display:flex;align-items:stretch;gap:2px;height:34px;
+  background:#f3f5f8;border-top:1px solid #d6dbe4;padding:0 8px;overflow-x:auto;
+}
+#pvTabs button{
+  border:none;background:transparent;padding:0 16px;font-size:12.5px;color:#5c6675;
+  cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap;
+}
+#pvTabs button:hover{background:rgba(0,0,0,.04)}
+#pvTabs button.active{color:#16794f;border-bottom-color:#21a366;background:#fff}
+
+/* Word：灰底白纸 */
+.doc-wrap{flex:1;min-height:0;overflow:auto;padding:28px 16px;background:#e9ecf1}
+.paper{
+  max-width:820px;min-height:100%;margin:0 auto;background:#fff;
+  box-shadow:0 2px 14px rgba(20,30,50,.10);border:1px solid #dde2ea;
+  padding:56px 64px 72px;color:#1f2329;
+  font:15px/1.9 "Microsoft YaHei UI","Microsoft YaHei","Segoe UI",system-ui,sans-serif;
+}
+.paper p{margin:0 0 10px;white-space:pre-wrap;word-break:break-word}
+.paper h1{font-size:24px;line-height:1.5;margin:6px 0 14px}
+.paper h2{font-size:20px;line-height:1.5;margin:18px 0 10px}
+.paper h3{font-size:17px;line-height:1.5;margin:16px 0 8px}
+.paper h4{font-size:15px;line-height:1.5;margin:14px 0 8px}
+.paper .li{padding-left:22px;position:relative;margin-bottom:8px}
+.paper .li i{position:absolute;left:4px;font-style:normal;color:#3f4856}
+.paper table{
+  border-collapse:collapse;margin:12px 0;width:100%;font-size:13.5px;table-layout:auto;
+}
+.paper table td{
+  border:1px solid #b9c2cf;padding:6px 9px;vertical-align:top;
+  white-space:pre-wrap;word-break:break-word;
+}
+
+/* 文本 / 图片 / PDF / HTML */
+.text-wrap{flex:1;min-height:0;overflow:auto;padding:20px;background:#e9ecf1}
+.text-wrap pre{
+  max-width:980px;margin:0 auto;background:#fff;border:1px solid #dde2ea;border-radius:10px;
+  padding:22px 26px;font:12.5px/1.8 "Cascadia Code",Consolas,monospace;
+  white-space:pre-wrap;word-break:break-word;color:#2a3140;
+  box-shadow:0 2px 14px rgba(20,30,50,.08);min-height:100%;
+}
+.img-wrap{flex:1;min-height:0;overflow:auto;display:grid;place-items:center;padding:24px;background:#e9ecf1}
+.img-wrap img{max-width:100%;max-height:100%;border-radius:8px;box-shadow:0 6px 30px rgba(15,20,35,.18);background:#fff}
+iframe.pv-frame{flex:1;min-height:0;width:100%;border:none;background:#fff}
+
+/* 提示 toast */
+.pv-toast{
+  position:fixed;left:50%;bottom:20px;transform:translateX(-50%);
+  background:#232b3a;color:#e8ecf6;border:1px solid rgba(148,163,204,.25);
+  border-radius:10px;padding:9px 16px;font-size:12.5px;z-index:99;
+  box-shadow:0 10px 30px rgba(5,10,20,.35);max-width:80vw;word-break:break-all;
+}
