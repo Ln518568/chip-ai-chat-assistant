@@ -32,6 +32,10 @@ TMP_DIR = os.path.join(config.DATA_DIR, "tmp")
 PORT = 18765
 APP_NAME = "AI对话助手"
 _STOP_FLAG = {"on": False}   # 停止当前生成：前端 /api/stop 置位，llm 流式循环检查
+# 判断本轮是否真的在聊角色卡：用户原话可以宽松，技能正文只认强特征词
+# （像 novel-writer 正文里也有“角色设定”，不能因此把写小说变成写卡）
+_CARD_HINT_RE = re.compile(r"角色卡|人物卡|SillyTavern|CharCraft|chara_card", re.I)
+_CARD_HINT_TEXT_RE = re.compile(r"角色卡|人物卡|角色设定|人设|开场白|世界书|SillyTavern|CharCraft|chara_card", re.I)
 
 # 自绘标题栏：frameless 视觉 + 原生窗口行为（保留 Win+←/→ 吸附、缩放、最大化不挡任务栏）
 _CHROME_HWND = None
@@ -1046,6 +1050,36 @@ class Api:
             blog.log("打开文件预览窗口失败：" + str(e))
             return str(e)
 
+    def save_card_image(self, name):
+        """原生另存为：把工具生成的成品图保存到用户选的位置"""
+        import shutil
+        name = os.path.basename(str(name or ""))
+        if not name or not re.fullmatch(r"[^\x00-\x1f/\\:*?\"<>|]{1,120}", name):
+            return None
+        src = os.path.join(TMP_DIR, name)
+        if not os.path.isfile(src):
+            return None
+        window = webview.windows[0] if webview.windows else None
+        if not window:
+            return None
+        try:
+            dest = window.create_file_dialog(
+                webview.SAVE_DIALOG,
+                save_filename=name,
+                file_types=("PNG 图片 (*.png)", "所有文件 (*.*)"),
+            )
+        except TypeError:
+            dest = window.create_file_dialog(webview.SAVE_DIALOG, save_filename=name)
+        if not dest:
+            return None
+        dest = dest[0] if isinstance(dest, (tuple, list)) else dest
+        try:
+            shutil.copyfile(src, dest)
+            return dest
+        except Exception:
+            return None
+
+
 def _xlsx_cell_style(cell):
     """提取单元格基础样式：粗体/斜体/字色/背景/对齐/换行。"""
     st = {}
@@ -1759,6 +1793,8 @@ class Handler(BaseHTTPRequestHandler):
         # 新上传的图片落盘只存路径；复用的图片从路径读回，都不让用户再传一次
         images, files, parts_txt = [], [], ([text] if text else [])
         edit_attachments = []   # 通用文件编辑可用的附件：{name, path}
+        card_pngs = []   # 供 write_card_to_image 工具写入角色卡的 PNG 底图绝对路径
+        uploaded_cards = []   # 从上传的角色卡 PNG 里读出的卡 JSON（供 AI 编辑）
         img_i = 0
         for a in atts:
             if not isinstance(a, dict):
@@ -1768,9 +1804,29 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 data = str(a["data"])
                 images.append(data)
+                png_data = str(a.get("png") or "")
+                png_path = ""
+                if png_data.startswith("data:image/png;"):
+                    rel = _save_image(png_data)
+                    if rel:
+                        png_path = os.path.join(config.DATA_DIR, rel.replace("/", os.sep))
+                        card_pngs.append(png_path)
+                # 原始 PNG 保留 tEXt 元数据：读取内嵌角色卡，让 AI 能基于原卡编辑
+                original = str(a.get("original") or "")
+                if original.startswith("data:image/png;"):
+                    try:
+                        from core import cardpng
+                        raw_bytes = base64.b64decode(original.split(",", 1)[1])
+                        card_obj, _key = cardpng.read_card_from_png(raw_bytes)
+                        if card_obj:
+                            uploaded_cards.append(card_obj)
+                            blog.log("读到上传的角色卡：" + str((card_obj.get("data") or {}).get("name") or ""))
+                    except Exception as e:
+                        blog.log("读取上传角色卡失败：" + str(e))
                 img_path = _save_image(data)
                 files.append({"kind": "image", "name": a.get("name") or "图片",
                               "path": img_path,
+                              "pngPath": png_path,
                               "thumb": thumbs[img_i] if img_i < len(thumbs) else data})
                 if img_path:
                     edit_attachments.append({"name": a.get("name") or "图片",
@@ -1793,8 +1849,16 @@ class Handler(BaseHTTPRequestHandler):
                 data = _load_image(f["path"])
                 if data:
                     images.append(data)
+                png_rel = str(f.get("pngPath") or "")
+                png_path = ""
+                if png_rel:
+                    png_path = os.path.join(TMP_DIR, os.path.basename(png_rel))
+                    if os.path.exists(png_path):
+                        card_pngs.append(png_path)
+                    else:
+                        png_path = ""
                 files.append({"kind": "image", "name": f.get("name") or "图片",
-                              "path": f["path"], "thumb": f.get("thumb") or ""})
+                              "path": f["path"], "pngPath": png_path, "thumb": f.get("thumb") or ""})
                 edit_attachments.append({"name": f.get("name") or "图片", "path": f["path"]})
                 img_i += 1
             elif f.get("kind") == "text":
@@ -1805,6 +1869,9 @@ class Handler(BaseHTTPRequestHandler):
                 att_path = f.get("path") or _save_attachment_bytes(att_name, content.encode("utf-8"))
                 if att_path:
                     edit_attachments.append({"name": att_name, "path": att_path})
+        if uploaded_cards:
+            card_text = json.dumps(uploaded_cards[0], ensure_ascii=False, indent=1)[:12000]
+            parts_txt.append("### 上传的角色卡 PNG 里已内嵌的完整角色卡 JSON（用户要先编辑这张卡，按用户要求修改后输出完整 JSON，不要从零编造）：\n" + card_text)
         composed = "\n\n".join(parts_txt)
         stored = composed + (("（附图 %d 张）" % len(images)) if images else "")
         user_msg = {"role": "user", "content": stored, "raw": text}
@@ -1813,6 +1880,24 @@ class Handler(BaseHTTPRequestHandler):
         if thumbs:
             user_msg["images"] = thumbs        # 仅供界面回显的缩略图，不发给模型
         history.append(user_msg)
+        # 本轮没上传图片时，工具从会话历史里自动复用最近一张照片的 PNG 底图
+        # （用户说「用上面那张照片」时不必重新上传）
+        if not card_pngs:
+            for m in reversed(history[:-1]):
+                if not isinstance(m, dict) or m.get("role") != "user":
+                    continue
+                for f in (m.get("files") or []):
+                    if not isinstance(f, dict) or f.get("kind") != "image":
+                        continue
+                    rel = str(f.get("pngPath") or "")
+                    if not rel:
+                        continue
+                    p = os.path.join(TMP_DIR, os.path.basename(rel))
+                    if os.path.isfile(p):
+                        card_pngs.append(p)
+                        break
+                if card_pngs:
+                    break
         _STOP_FLAG["on"] = False         # 新一轮开始，清掉上一轮的停止请求
         cfg = config.load()
         cfg["stop_flag"] = _STOP_FLAG
@@ -1857,6 +1942,14 @@ class Handler(BaseHTTPRequestHandler):
                 cfg["extra_skills"] = "\n\n".join(blocks)
                 cfg["extra_skills_full"] = full_names
                 blog.log("启用技能：" + "、".join(picked))
+        # 只有本轮确实在做角色卡时才启用写卡工具：会话里曾上传过图片、但这次在问别的事
+        # （尤其手选了别的技能）时，弱模型很容易误调用写卡工具，把任何提问都变成角色卡
+        card_ok = bool(card_pngs) and cfg.get("chat_mode") not in ("chat", "read") and bool(
+            _CARD_HINT_TEXT_RE.search(text)
+            or _CARD_HINT_RE.search("\n".join(picked + [str(b) for b in picked_bodies.values()])))
+        cfg["card_pngs"] = card_pngs if card_ok else []   # write_card_to_image 用：PNG 底图
+        if card_pngs and not card_ok:
+            blog.log("本轮未涉及角色卡，已禁用写卡工具")
         blog.log("提问 → %s（模型 %s）" % (composed[:40], cfg.get("model", "")))
         try:
             hist_budget = int(cfg.get("history_tokens") or 0)
@@ -1924,12 +2017,39 @@ class Handler(BaseHTTPRequestHandler):
             sys.stderr.write(traceback.format_exc())
             self._sse("error", {"message": str(e)})
             final = ""
+        # 兜底：模型没调用工具、但正文里输出了完整角色卡 JSON 时，自动写进图片
+        # （本地小模型 function calling 不稳，保证用户照样拿到成品 PNG）
+        if final and not files_out and card_ok and "chara_card" in final:
+            try:
+                from core import cardpng
+                obj = cardpng.extract_card_json(final)
+                if obj:
+                    with open(card_pngs[0], "rb") as f:
+                        raw = f.read()
+                    d = obj.get("data") or {}
+                    book = d.get("character_book") or {}
+                    entries = book.get("entries") or []
+                    scripts = (d.get("extensions") or {}).get("regex_scripts") or []
+                    fp, filename = cardpng.save_card_png(
+                        raw, obj, os.path.join(config.DATA_DIR, "tmp"), "v3",
+                        str(d.get("name") or "character"))
+                    info = {"name": filename, "url": "/api/dl?name=" + urllib.parse.quote(filename),
+                            "mime": "image/png", "kind": "card",
+                            "char_name": str(d.get("name") or ""),
+                            "spec": obj.get("spec") or "",
+                            "lore_count": len(entries) if isinstance(entries, list) else 0,
+                            "regex_count": len(scripts) if isinstance(scripts, list) else 0}
+                    files_out.append(info)
+                    self._sse("file", info)
+                    blog.log("兜底生成角色卡图片：" + filename)
+            except Exception as e:
+                blog.log("兜底写卡失败：" + str(e))
         if final:
             msg = {"role": "assistant", "content": final}
             if usage:
                 msg["meta"] = usage          # token / 耗时 / 估算费用，随会话一起存
             if files_out:
-                msg["files"] = files_out     # 工具成品文件，刷新后保留下载入口
+                msg["files"] = files_out     # 工具成品（角色卡 PNG），刷新后保留下载入口
             old_branch = body.get("branch_old")
             if isinstance(old_branch, dict) and old_branch.get("content"):
                 # 重新生成：在已有版本后面累加一个新版本，旧回复连同其后续对话留在原版本里
