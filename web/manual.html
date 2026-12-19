@@ -11,7 +11,7 @@
   body{background:var(--bg);color:var(--text);overflow:hidden}
   .manual{
     height:100%;overflow-y:auto;box-sizing:border-box;
-    max-width:920px;margin:0 auto;padding:30px 34px 80px;
+    max-width:920px;margin:0 auto;padding:0 34px 80px;
     font-size:calc(14px * var(--font-scale));line-height:1.85;
   }
   .manual h1{font-size:calc(24px * var(--font-scale));font-weight:600;margin:0 0 4px;letter-spacing:.5px}
@@ -43,7 +43,8 @@
   .manual a{color:var(--accent,#4c8bf5)}
   .topbar-manual{
     position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;
-    padding:0 0 12px;margin-bottom:6px;background:var(--bg);
+    padding:30px 34px 12px;margin:0 -34px 6px;
+    background:var(--bg);box-sizing:border-box;
   }
   .topbar-manual .ver{opacity:.6;font-size:12px}
 </style>
@@ -52,7 +53,7 @@
 <div class="manual">
   <div class="topbar-manual">
     <h1>使用手册</h1>
-    <span class="ver">AI 对话助手 · V1.0.1</span>
+    <span class="ver">AI 对话助手 · V1.0.2</span>
   </div>
   <p class="lead">本手册随程序一起提供。初次使用请先到「设置」配置一个模型接口，其余功能按需要逐步了解即可。</p>
 
@@ -125,17 +126,23 @@
     <li>Office 文件按段落 / 表格单元格 / 文本框替换并保留原排版样式；想先看会改哪些地方，可让 AI 以 <code>dry_run</code> 预览，确认后再生成。图片类暂不支持修改。</li>
   </ul>
 
-  <h2 id="s8">八、联网搜索</h2>
+  <h2 id="s7b">八、角色卡工具</h2>
+  <ul>
+    <li>上传照片后让 AI 生成 SillyTavern 角色卡，可生成可直接导入的 PNG（中文卡、世界书、卡内正则都写进图片）。</li>
+    <li>也可基于已有的角色卡 PNG 编辑原卡；成品在聊天里显示角色名 / 世界书条数 / 正则条数，可预览与下载（含 <code>·</code> 的文件名也正常）。</li>
+  </ul>
+
+  <h2 id="s8">九、联网搜索</h2>
   <p>支持 Bing / DuckDuckGo / Tavily 的文本与图片搜索，由模型按需调用；搜索到的图片经本地中转加载。密钥类搜索服务需在设置里配置对应 key。</p>
 
-  <h2 id="s9">九、数据与便携</h2>
+  <h2 id="s9">十、数据与便携</h2>
   <ul>
     <li>打包版是单个 exe，无需安装；用户数据放在 exe 同级的 <code>user\</code> 目录：配置 <code>settings.json</code>、会话 <code>sessions\</code>、技能 <code>skills\</code>、沙盒 <code>sandbox\</code>、临时文件 <code>tmp\</code>。</li>
     <li>升级只需替换 exe，<code>user\</code> 整体保留；旧版的 <code>数据\</code> 目录首次启动会自动改名为 <code>user\</code>，技能、会话、密钥全部继承。</li>
     <li>密钥只保存在本机配置里，不会上传。发给别人之前，请先确认 <code>settings.json</code> 里的密钥是否该清空。</li>
   </ul>
 
-  <h2 id="s10">十、日志与窗口</h2>
+  <h2 id="s10">十一、日志与窗口</h2>
   <ul>
     <li>「日志」页实时显示运行状态与错误，便于排查（最多保留 500 行）。</li>
     <li>窗口为自绘标题栏，可拖动、双击最大化，支持 Win+←/→ 贴靠和拖边缩放；设置里可调整界面字号（只放大文字，不改布局）。</li>

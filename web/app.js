@@ -990,7 +990,8 @@ function renderFileChips() {
   box.hidden = !pendingFiles.length;
 }
 
-/* 图片先缩到 1400px 内再转 JPEG，避免请求体过大；max 可调小用于生成缩略图 */
+/* 图片先缩到 1400px 内再转 JPEG，避免请求体过大；max 可调小用于生成缩略图
+   type 可指定 image/png，用于角色卡写图（PNG 才能嵌 tEXt 卡数据） */
 function shrinkImage(file, max = 1400, type = 'image/jpeg') {
   return new Promise(resolve => {
     const img = new Image();
@@ -1008,6 +1009,17 @@ function shrinkImage(file, max = 1400, type = 'image/jpeg') {
   });
 }
 
+/* 读原始 PNG 字节（保留 tEXt 内嵌角色卡数据，canvas 重绘会丢元数据） */
+function readOriginalPng(file) {
+  return new Promise(resolve => {
+    if (!file || file.type !== 'image/png' || file.size > 8 * 1024 * 1024) return resolve('');
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result || ''));
+    r.onerror = () => resolve('');
+    r.readAsDataURL(file);
+  });
+}
+
 const TEXT_FILE_RE = /\.(txt|md|markdown|json|csv|log|py|js|ts|html|css|xml|yaml|yml|ini|toml|sql|bat|ps1)$/i;
 async function addFiles(files) {
   for (const f of files) {
@@ -1016,7 +1028,10 @@ async function addFiles(files) {
       if (f.size > MAX_IMG) { toast('图片超过 8MB：' + f.name); continue; }
       const data = await shrinkImage(f);
       const thumb = await shrinkImage(f, 640);
-      if (data) pendingFiles.push({kind: 'image', name: f.name, data, thumb: thumb || data});
+      /* 额外保留一份 PNG 底图供角色卡工具写入（前端 canvas 导出，后端无需图像库） */
+      const png = await shrinkImage(f, 1200, 'image/png');
+      const original = await readOriginalPng(f);
+      if (data) pendingFiles.push({kind: 'image', name: f.name, data, thumb: thumb || data, png, original});
     } else if (TEXT_FILE_RE.test(f.name)) {
       if (f.size > MAX_TXT) { toast('文件超过 400KB：' + f.name); continue; }
       pendingFiles.push({kind: 'text', name: f.name, text: await f.text()});
@@ -1133,8 +1148,8 @@ async function send(opts = {}) {
     files.forEach(f => {
       if (f.kind === 'image') {
         thumbs.push(f.thumb || f.data);
-        if (f.data) attachments.push({type:'image', name:f.name, data:f.data});
-        else if (f.path) reuseFiles.push({kind:'image', name:f.name, path:f.path, thumb:f.thumb || ''});
+        if (f.data) attachments.push({type:'image', name:f.name, data:f.data, png:f.png || '', original:f.original || ''});
+        else if (f.path) reuseFiles.push({kind:'image', name:f.name, path:f.path, pngPath:f.pngPath || '', thumb:f.thumb || ''});
       } else if (f.text !== undefined) {
         attachments.push({type:'text', name:f.name, text:f.text});
       }
@@ -1261,7 +1276,7 @@ function editMessage(idx) {
   $('input').dispatchEvent(new Event('input'));
   pendingFiles.length = 0;
   (m.files || []).forEach(f => {
-    if (f.kind === 'image') pendingFiles.push({kind:'image', name:f.name || '图片', thumb:f.thumb || '', path:f.path || ''});
+    if (f.kind === 'image') pendingFiles.push({kind:'image', name:f.name || '图片', thumb:f.thumb || '', path:f.path || '', pngPath:f.pngPath || ''});
     else pendingFiles.push({kind:'text', name:f.name || '文件', text:f.text || ''});
   });
   renderFileChips();
@@ -1302,7 +1317,7 @@ function addStatus(box, text) {
 const TOOL_LABELS = { web_search: '联网搜索', image_search: '图片搜索', load_skill: '加载技能',
   sandbox_file: '沙盒文件', local_install: '本机安装软件', local_command: '本机执行命令' };
 function addTool(box, name, result) {
-  if (name === 'sandbox_file') return;  // 成品文件单独渲染，不展示工具内部回执
+  if (name === 'write_card_to_image' || name === 'sandbox_file') return;  // 成品文件单独渲染，不展示工具内部回执
   const d = document.createElement('details'); d.className = 'tool-card';
   const sum = document.createElement('summary');
   sum.innerHTML = '<span class="tname"></span><span class="tmeta"></span>';
@@ -1316,16 +1331,33 @@ function addTool(box, name, result) {
 function addFileResult(box, data, auto) {
   if (data && data.kind === 'sandbox') return addSandboxCard(box, data, auto);
   const d = document.createElement('div'); d.className = 'file-card';
+  const bits = [];
+  if (data.char_name) bits.push(data.char_name);
+  if (data.lore_count) bits.push('世界书 ' + data.lore_count + ' 条');
+  if (data.regex_count) bits.push('正则 ' + data.regex_count + ' 条');
+  const hint = data.kind === 'card'
+    ? '角色卡 PNG · 已内嵌' + (bits.length ? '：' + bits.join(' · ') : '角色数据')
+    : '角色卡 PNG · 已内嵌数据';
   d.innerHTML = '<div class="file-card-head"><span class="file-card-title"></span>'
     + '<button class="btn primary mini" type="button">下载</button></div>'
-    + '<img class="file-card-img" alt="成品预览">'
+    + '<img class="file-card-img" alt="角色卡成品预览">'
     + '<div class="file-card-hint"></div>';
-  d.querySelector('.file-card-hint').textContent = '成品文件';
+  d.querySelector('.file-card-hint').textContent = hint;
   d.querySelector('.file-card-title').textContent = data.name || '成品文件';
   const btn = d.querySelector('button');
-  btn.onclick = () => {
-    const a = document.createElement('a');
-    a.href = data.url; a.download = data.name || 'file'; a.click();
+  btn.onclick = async () => {
+    const fname = data.name || 'file';
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.save_card_image) {
+      btn.disabled = true;
+      try {
+        const dest = await window.pywebview.api.save_card_image(fname);
+        if (dest) toast('已保存到：' + dest);
+      } catch (e) { toast('保存失败：' + (e.message || e)); }
+      btn.disabled = false;
+    } else {
+      const a = document.createElement('a');
+      a.href = data.url; a.download = fname; a.click();
+    }
   };
   const img = d.querySelector('img');
   const inlineUrl = data.url + (data.url.includes('?') ? '&' : '?') + 'inline=1';
