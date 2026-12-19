@@ -2,6 +2,7 @@
 import json
 import os
 import time
+import urllib.parse
 
 import requests
 
@@ -100,6 +101,22 @@ TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "write_card_to_image",
+            "description": "把生成好的 SillyTavern 角色卡 JSON 写入 PNG 图片，生成可直接下载的角色卡（内嵌 ccv3/chara 数据，CharCraft 可导入）。仅当用户明确要求制作/改写角色卡，或明确要求把角色卡写进图片、用某张图做角色卡时调用；用户只是上传图片、询问图片内容、或在做与角色卡无关的任务时，绝对不要调用本工具。没有本轮图片时会自动复用会话历史里最近上传的照片。必须先按所选技能生成完整角色卡 JSON 再调用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "card_json": {"type": "string", "description": "完整角色卡 JSON 文本（V3 或 V2），含 spec/spec_version/data"},
+                    "spec": {"type": "string", "enum": ["v3", "v2"], "description": "卡片规格，默认 v3"},
+                    "image_index": {"type": "integer", "description": "使用第几张上传的图片，从 0 开始，默认 0"},
+                },
+                "required": ["card_json"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "sandbox_file",
             "description": "在文件沙盒里创建、查看或修改文件：Word(docx)、PPT(pptx)、Excel(xlsx)、Markdown、TXT、CSV、JSON、HTML 及常见代码/配置文件。所有给用户生成或修改的文件都必须用本工具写入沙盒，绝不能写到用户电脑的真实目录。修改已有文件时用 action=edit，原文件保留、改动另存为新版本。完成后提醒用户：文件在沙盒里，点文件卡片上的「另存为」保存到指定位置。",
             "parameters": {
@@ -168,11 +185,15 @@ def _tools_for(cfg):
     """按权限模式裁剪工具：不暴露当前模式做不到的工具，避免弱模型反复硬试。"""
     mode = cfg.get("chat_mode") or "ask"
     out = list(TOOLS)
+    # 没有角色卡底图（本轮不是在写卡）时，干脆不把写卡工具交给模型：
+    # 弱模型看到这个工具会强行把任何提问都写成角色卡
+    if not (cfg.get("card_pngs") or []):
+        out = [t for t in out if t["function"]["name"] != "write_card_to_image"]
     blocked = set()
     if mode == "chat":
-        blocked = {"sandbox_file", "local_install", "local_command"}
+        blocked = {"sandbox_file", "write_card_to_image", "local_install", "local_command"}
     elif mode == "read":
-        blocked = {"local_install"}
+        blocked = {"write_card_to_image", "local_install"}
     return [t for t in out if t["function"]["name"] not in blocked]
 
 
@@ -250,7 +271,6 @@ def _sandbox_edit(args, cfg, emit=None):
     if raw is None or len(raw) > fileedit.MAX_BYTES:
         return "文件过大或为空，无法编辑。"
 
-    # 新版本文件名：优先用 name，否则在原名后加 -改
     fname = sandbox.clean_name(args.get("name") or "")
     if not fname:
         base, ext = os.path.splitext(orig_name)
@@ -305,6 +325,60 @@ def _execute_tool(name, args, cfg, emit=None):
         return search.web_search(args.get("query", ""), cfg)
     if name == "image_search":
         return search.image_search(args.get("query", ""))
+    if name == "write_card_to_image":
+        if (cfg.get("chat_mode") or "ask") in ("chat", "read"):
+            return ("当前权限模式不允许生成文件：请直接把角色卡 JSON 给用户，"
+                    "或提醒用户把权限模式切换成「先询问」或「自动」。")
+        from . import cardpng, config, blog
+        paths = cfg.get("card_pngs") or []
+        if not paths:
+            return "没有可用的图片底图：请先让用户上传一张 PNG/JPG 照片，再调用本工具。"
+        try:
+            idx = int(args.get("image_index") or 0)
+        except (TypeError, ValueError):
+            idx = 0
+        if idx < 0 or idx >= len(paths):
+            idx = 0
+        try:
+            with open(paths[idx], "rb") as f:
+                raw = f.read()
+            card = args.get("card_json")
+            if isinstance(card, str) and not card.strip().startswith("{"):
+                card = card[card.find("{"):card.rfind("}") + 1]
+            spec = str(args.get("spec") or "v3").lower()
+            out_dir = os.path.join(config.DATA_DIR, "tmp")
+            basename = "character"
+            try:
+                obj = json.loads(card) if isinstance(card, str) else card
+                basename = str((obj.get("data") or {}).get("name") or "character")
+            except Exception:
+                pass
+            fp, filename = cardpng.save_card_png(raw, card, out_dir, spec, basename)
+            url = "/api/dl?name=" + urllib.parse.quote(filename)
+            if emit:
+                info = {"name": filename, "url": url, "mime": "image/png"}
+                try:
+                    obj = cardpng._normalize_card(card)
+                    d = obj.get("data") or {}
+                    book = d.get("character_book") or {}
+                    entries = book.get("entries") or []
+                    regex_scripts = (d.get("extensions") or {}).get("regex_scripts") or []
+                    info.update({
+                        "kind": "card",
+                        "char_name": str(d.get("name") or ""),
+                        "spec": obj.get("spec") or "",
+                        "lore_count": len(entries) if isinstance(entries, list) else 0,
+                        "regex_count": len(regex_scripts) if isinstance(regex_scripts, list) else 0,
+                    })
+                except Exception:
+                    pass
+                emit("file", info)
+            blog.log("角色卡图片已生成：" + filename)
+            return ("已把角色卡写入图片，成品已发送给用户（文件名 %s）。"
+                    "告诉用户可直接点开下载，不要再输出 JSON 文本。" % filename)
+        except Exception as e:
+            blog.log("写卡失败：" + str(e))
+            return "写入角色卡图片失败：%s" % e
     if name in ("local_install", "local_command"):
         from . import localops
         chat_mode = cfg.get("chat_mode") or "ask"
@@ -528,7 +602,8 @@ def chat_stream(messages, cfg, emit):
     if max_tokens <= 0:
         max_tokens = 2048
 
-    # 工具按权限模式裁剪
+    # 工具按权限模式裁剪；没有角色卡底图时也不把写卡工具交给模型，
+    # 弱模型看到这个工具会强行把任何提问都写成角色卡
     tools = _tools_for(cfg)
 
     # 只思考不落正文时自动重试一次，避免用户反复手点「重试」

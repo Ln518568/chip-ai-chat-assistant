@@ -47,7 +47,7 @@ def _atomic_write(path, obj):
 
 def _file_names(messages):
     """会话里引用的附件文件名；变体 tail 里的也算，切页时不能误删。
-    pngPath（若有）也是 tmp 下的附件路径，一并纳入。"""
+    pngPath 是角色卡底图的绝对路径，也在 data/tmp 下，一并纳入。"""
     out = set()
     for m in messages or []:
         if not isinstance(m, dict):
@@ -85,7 +85,7 @@ def switch_variant(sid, idx, active):
         else:
             variants[cur].pop("meta", None)
         if msg.get("files"):
-            variants[cur]["files"] = msg["files"]     # 工具成品文件也要随分支保存
+            variants[cur]["files"] = msg["files"]     # 工具成品（角色卡 PNG）也要随分支保存
         else:
             variants[cur].pop("files", None)
         variants[cur]["tail"] = list(msgs[idx + 1:])
