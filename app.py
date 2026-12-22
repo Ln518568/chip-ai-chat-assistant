@@ -222,6 +222,273 @@ def _install_custom_chrome():
         _CHROME_ERR = repr(e)
 
 
+# ---------- 主窗口位置/尺寸记忆（user\window.json） ----------
+# settings.json 只存宽高与最大化；窗口左上角坐标、"最大化时的还原尺寸"另记在 window.json，
+# 启动时优先按它恢复，并把逻辑坐标钳制在当前虚拟屏幕范围内，避免换显示器后窗口跑出屏幕。
+WINMEM_FILE = "window.json"
+WINMEM_MIN = (820, 560)
+WINMEM_SAVE_DELAY = 0.8
+_WINMEM = {"cur": None, "last": None, "timer": None, "gen": 0, "lock": threading.RLock()}
+
+
+def _winmem_path():
+    return os.path.join(config.DATA_DIR, WINMEM_FILE)
+
+
+def _winmem_load():
+    try:
+        with open(_winmem_path(), "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            return d
+    except Exception:
+        pass
+    return None
+
+
+def _winmem_clamp(x, y, w, h, min_w, min_h, bounds):
+    """把保存的逻辑像素矩形钳到屏幕范围内；尺寸不合法返回 None。"""
+    try:
+        x, y, w, h = int(x), int(y), int(w), int(h)
+    except Exception:
+        return None
+    if w < min_w or h < min_h:
+        return None
+    if bounds:
+        vx, vy, vw, vh = bounds
+        w = max(min_w, min(w, vw))
+        h = max(min_h, min(h, vh))
+        x = max(vx, min(x, vx + vw - w))
+        y = max(vy, min(y, vy + vh - h))
+    return (x, y, w, h)
+
+
+def _winmem_screen_bounds():
+    """逻辑像素的虚拟屏幕范围（与 pywebview 的 x/y/w/h 单位一致）。"""
+    try:
+        u = ctypes.windll.user32
+        try:
+            dpi = int(u.GetDpiForSystem()) or 96
+        except Exception:
+            dpi = 96
+        s = dpi / 96.0
+        vx = int(round(u.GetSystemMetrics(76) / s))
+        vy = int(round(u.GetSystemMetrics(77) / s))
+        vw = int(round(u.GetSystemMetrics(78) / s))
+        vh = int(round(u.GetSystemMetrics(79) / s))
+        if vw > 0 and vh > 0:
+            return (vx, vy, vw, vh)
+    except Exception:
+        pass
+    return None
+
+
+def _winmem_apply_rect(native, rect):
+    """把无边框窗口的外框精确摆回保存的逻辑矩形。
+
+    pywebview 先在带边框状态下设宽高、随后才切成无边框，实际外框会比保存值小一圈；
+    窗口显示完成后按保存值再摆一次（位置 + 尺寸），避免每次启动都缩一点、偏一点。
+    """
+    try:
+        x, y, w, h = [int(v) for v in rect]
+        scale = float(getattr(native, "_scale", 1.0) or 1.0)
+        hwnd = int(native.Handle.ToInt32())
+        if not hwnd:
+            return False
+        tx, ty = int(round(x * scale)), int(round(y * scale))
+        tw, th = int(round(w * scale)), int(round(h * scale))
+        u = ctypes.WinDLL("user32", use_last_error=True)
+
+        class RECT(ctypes.Structure):
+            _fields_ = [("l", ctypes.c_long), ("t", ctypes.c_long),
+                        ("r", ctypes.c_long), ("b", ctypes.c_long)]
+
+        class POINTS(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+        class WINDOWPLACEMENT(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_uint), ("flags", ctypes.c_uint),
+                        ("showCmd", ctypes.c_uint), ("ptMinPosition", POINTS),
+                        ("ptMaxPosition", POINTS), ("rcNormalPosition", RECT)]
+
+        if str(getattr(native, "WindowState", "Normal")).endswith("Maximized"):
+            wp = WINDOWPLACEMENT()
+            wp.length = ctypes.sizeof(WINDOWPLACEMENT)
+            if not u.GetWindowPlacement(hwnd, ctypes.byref(wp)):
+                return False
+            wp.rcNormalPosition = RECT(tx, ty, tx + tw, ty + th)
+            wp.flags |= 0x0004  # WPF_ASYNCWINDOWPLACEMENT
+            wp.showCmd = 3  # SW_SHOWMAXIMIZED
+            return bool(u.SetWindowPlacement(hwnd, ctypes.byref(wp)))
+        return bool(u.SetWindowPos(hwnd, 0, tx, ty, tw, th, 0x0004 | 0x0010))
+    except Exception as e:
+        blog.log("窗口位置校正失败：" + repr(e))
+        return False
+
+
+def _winmem_commit(data):
+    st = _WINMEM
+    with st["lock"]:
+        if st["cur"] == data:
+            return
+        try:
+            path = _winmem_path()
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+            st["cur"] = data
+        except Exception as e:
+            blog.log("保存窗口位置失败：" + str(e))
+
+
+def _winmem_capture(win):
+    st = _WINMEM
+    try:
+        native = getattr(win, "native", None)
+        if native is None:
+            return
+        try:
+            state = str(native.WindowState)
+        except Exception:
+            state = "Normal"
+        if state.endswith("Minimized"):
+            return
+        if state.endswith("Maximized"):
+            with st["lock"]:
+                cur = dict(st["cur"] or {})
+                last = dict(st["last"] or {})
+            cur["max"] = True
+            if not all(k in cur for k in ("x", "y", "w", "h")) and last:
+                cur.update(last)
+            if all(k in cur for k in ("x", "y", "w", "h")):
+                _winmem_commit({"x": int(cur["x"]), "y": int(cur["y"]),
+                                "w": int(cur["w"]), "h": int(cur["h"]), "max": True})
+            return
+        try:
+            scale = float(getattr(native, "_scale", 1.0) or 1.0)
+        except Exception:
+            scale = 1.0
+        try:
+            x = int(round(native.Left / scale))
+            y = int(round(native.Top / scale))
+            ww = int(round(native.Width / scale))
+            hh = int(round(native.Height / scale))
+        except Exception:
+            return
+        if ww < WINMEM_MIN[0] or hh < WINMEM_MIN[1]:
+            return
+        with st["lock"]:
+            st["last"] = {"x": x, "y": y, "w": ww, "h": hh}
+        _winmem_commit({"x": x, "y": y, "w": ww, "h": hh, "max": False})
+    except Exception as e:
+        blog.log("记录窗口位置失败：" + repr(e))
+
+
+def _winmem_fire(win, g):
+    st = _WINMEM
+    with st["lock"]:
+        if g != st["gen"]:
+            return
+    _winmem_capture(win)
+
+
+def _winmem_schedule(win, delay=WINMEM_SAVE_DELAY):
+    """拖动/缩放时防抖保存：连续事件只在停手后落一次盘。"""
+    st = _WINMEM
+    try:
+        with st["lock"]:
+            st["gen"] += 1
+            g = st["gen"]
+            t0 = st["timer"]
+            if t0 is not None:
+                t0.cancel()
+            t = threading.Timer(delay, _winmem_fire, (win, g))
+            t.daemon = True
+            st["timer"] = t
+            t.start()
+    except Exception:
+        pass
+
+
+def _winmem_on_closing(win):
+    st = _WINMEM
+    try:
+        with st["lock"]:
+            st["gen"] += 1
+            if st["timer"] is not None:
+                st["timer"].cancel()
+                st["timer"] = None
+        _winmem_capture(win)
+    except Exception:
+        pass
+
+
+def _winmem_on_shown(win):
+    st = _WINMEM
+    try:
+        with st["lock"]:
+            pend = st.get("pending")
+            if pend and getattr(win, "native", None) is not None:
+                st["pending"] = None
+                ok = _winmem_apply_rect(win.native, pend)
+                blog.log("窗口位置恢复 applied=%s target=%s" % (ok, pend))
+    except Exception as e:
+        blog.log("窗口位置恢复失败：" + repr(e))
+    _winmem_schedule(win)
+
+
+def _winmem_reconcile_max(mx):
+    """让 settings.json 的 win_maximized 与 window.json 保持一致（强制结束进程后可能滞后）。"""
+    try:
+        c = config.load()
+        if bool(c.get("win_maximized")) == mx:
+            return
+        sp = getattr(config, "SETTINGS_PATH", "")
+        if sp and os.path.isfile(sp):
+            bak = sp + ".bak-winmem"
+            if not os.path.exists(bak):
+                with open(sp, "rb") as fr, open(bak, "wb") as fw:
+                    fw.write(fr.read())
+        c["win_maximized"] = mx
+        config.save(c)
+    except Exception as e:
+        blog.log("同步窗口最大化状态失败：" + str(e))
+
+
+def _winmem_plan(win_w, win_h, win_max):
+    """读取 window.json 并钳制；返回 (x, y, w, h, max, 是否来自 window.json)。"""
+    raw = _winmem_load()
+    if raw:
+        rect = _winmem_clamp(raw.get("x"), raw.get("y"), raw.get("w"), raw.get("h"),
+                             WINMEM_MIN[0], WINMEM_MIN[1], _winmem_screen_bounds())
+        if rect:
+            return (rect[0], rect[1], rect[2], rect[3], bool(raw.get("max")), True)
+    return (None, None, win_w, win_h, win_max, False)
+
+
+def _winmem_attach(win, saved):
+    """创建主窗口后挂事件：shown 时校正外框，拖动/缩放/最大化防抖保存，关闭时落盘。"""
+    st = _WINMEM
+    try:
+        if saved:
+            with st["lock"]:
+                st["cur"] = dict(saved)
+                st["last"] = {k: saved[k] for k in ("x", "y", "w", "h")}
+                st["pending"] = (saved["x"], saved["y"], saved["w"], saved["h"])
+        win.events.resized += lambda *a: _winmem_schedule(win)
+        win.events.moved += lambda *a: _winmem_schedule(win)
+        win.events.maximized += lambda *a: _winmem_schedule(win)
+        win.events.restored += lambda *a: _winmem_schedule(win)
+        win.events.shown += lambda *a: _winmem_on_shown(win)
+        win.events.loaded += lambda *a: _winmem_schedule(win)
+        win.events.closing += lambda *a: _winmem_on_closing(win)
+    except Exception as e:
+        blog.log("窗口位置记忆挂载失败：" + repr(e))
+
+
 def _save_image(data_url):
     """把前端传来的 data:image/... 落到 data/tmp，返回写进会话的相对路径。"""
     m = re.match(r"^data:image/([A-Za-z0-9.+-]+);base64,(.+)$", str(data_url or ""), re.S)
@@ -812,6 +1079,7 @@ class Api:
             return
         try:
             cfg = config.load()
+            width = height = 0
             w = webview.windows[0] if webview.windows else None
             if w is not None:
                 try:
@@ -819,9 +1087,14 @@ class Api:
                     height = int(getattr(w, "height", 0) or 0)
                 except Exception:
                     width = height = 0
-                if width >= 820 and height >= 560:
-                    cfg["win_width"] = width
-                    cfg["win_height"] = height
+            if width < 820 or height < 560:
+                cur = _WINMEM.get("cur")
+                if cur:
+                    width = int(cur.get("w", 0) or 0)
+                    height = int(cur.get("h", 0) or 0)
+            if width >= 820 and height >= 560 and not self.win_is_max():
+                cfg["win_width"] = width
+                cfg["win_height"] = height
             cfg["win_maximized"] = bool(self.win_is_max())
             config.save(cfg)
             self._win_state_saved = True
@@ -2130,15 +2403,6 @@ def start_server():
     return srv
 
 
-def _restore_window_state():
-    """窗口加载后恢复最大化状态；尺寸已在 create_window 时传入。"""
-    try:
-        if config.load().get("win_maximized"):
-            webview.windows[0].maximize()
-    except Exception:
-        pass
-
-
 def main():
     config.ensure_dirs()
     try:
@@ -2170,17 +2434,26 @@ def main():
         win_h = max(560, min(2160, int(win_cfg.get("win_height") or 760)))
     except Exception:
         win_h = 760
+    win_x, win_y, win_w, win_h, win_max, wm_saved = _winmem_plan(
+        win_w, win_h, bool(win_cfg.get("win_maximized")))
     api = Api()
-    window = webview.create_window(
-        APP_NAME, "http://127.0.0.1:%d/" % PORT,
-        js_api=api, frameless=True, easy_drag=False,
-        width=win_w, height=win_h, min_size=(820, 560),
-    )
+    wkw = dict(js_api=api, frameless=True, easy_drag=False,
+               width=win_w, height=win_h, min_size=WINMEM_MIN)
+    if win_x is not None:
+        wkw["x"] = win_x
+        wkw["y"] = win_y
+    if win_max:
+        wkw["maximized"] = True
+    window = webview.create_window(APP_NAME, "http://127.0.0.1:%d/" % PORT, **wkw)
     try:
-        webview.windows[0].events.loaded += _install_custom_chrome
-        webview.windows[0].events.loaded += _restore_window_state
+        window.events.loaded += _install_custom_chrome
     except Exception:
         pass
+    saved = None
+    if wm_saved:
+        saved = {"x": win_x, "y": win_y, "w": win_w, "h": win_h, "max": win_max}
+        _winmem_reconcile_max(win_max)
+    _winmem_attach(window, saved)
     code = 0
     try:
         webview.start(debug=False)

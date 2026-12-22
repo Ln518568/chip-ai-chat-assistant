@@ -1689,3 +1689,10 @@ html.light-theme body[data-bg="default"] ::-webkit-scrollbar-thumb,
 html.light-theme body[data-bg="night"][data-bg] ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border:2px solid transparent;background-clip:content-box}
 html.light-theme body[data-bg="default"] ::-webkit-scrollbar-thumb:hover,
 html.light-theme body[data-bg="night"][data-bg] ::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.30);background-clip:content-box}
+
+/* ---- wide code blocks: messages that carry a code block span the full chat width and wrap ---- */
+.msg:has(.code-block){max-width:min(100%,1180px)}
+.msg:has(.code-block) .msg-body{width:100%}
+.msg-body .code-block{width:100%}
+.msg-body .code-block pre{overflow-x:hidden}
+.msg-body .code-block pre code{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}

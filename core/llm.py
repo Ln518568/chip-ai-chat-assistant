@@ -85,7 +85,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "read_skill_file",
-            "description": "读取技能文件夹里附带的资源文件（references、templates、assets 等）。load_skill 的返回会列出该技能有哪些文件；需要技能里的输出模板、规则或示例时用它读取。大文件会分页返回并附章节索引，按索引里的 offset 只读当前任务需要的部分，不要逐页通读。",
+            "description": "读取技能文件夹里附带的资源文件（references、templates、assets 等）。load_skill 的返回会列出该技能有哪些文件；需要技能里的输出模板、规则或示例时用它读取。大文件会分页返回并附章节索引，按索引里的 offset 只读当前任务需要的部分，不要逐页通读。同一轮对话里整页读取最多提供 %d 页，超出后只返回章节索引，必须改用 offset+limit≤3000 精确读取或直接作答。" % skills.TURN_PAGES,
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -203,7 +203,7 @@ def _build_system(cfg):
     registry = skills.registry_text()
     if registry:
         parts.append(registry)
-        parts.append("技能可能自带 references、templates 等资源文件：load_skill 的返回会列出文件清单，需要时用 read_skill_file 读取。大文件从第 1 页会得到章节索引，按索引里的 offset 跳读需要的部分，不要逐页通读。")
+        parts.append("技能可能自带 references、templates 等资源文件：load_skill 的返回会列出文件清单，需要时用 read_skill_file 读取。大文件从第 1 页会得到章节索引，按索引里的 offset 跳读需要的部分，不要逐页通读。同一轮对话里整页读取最多提供 %d 页，超出后只返回章节索引，必须改用 offset+limit≤3000 精确读取或直接作答。" % skills.TURN_PAGES)
     extra = cfg.get("extra_skills")
     if extra:
         parts.append("本轮用户手动启用的技能，请严格按其中的步骤执行：\n\n" + extra)

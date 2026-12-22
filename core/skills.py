@@ -18,6 +18,26 @@ MAX_READ_CHARS = 60000
 # 附属规则文件默认单页字数：本地小上下文模型一次读太多会撑爆窗口，分页读更稳
 PAGE_CHARS = 7000
 MAX_READ_BYTES = 2 * 1024 * 1024
+# 同一轮对话里整页读取的额度：工具结果不会被上下文裁剪，每多读一整页都会拖进
+# 后续所有请求，小上下文本地模型很快被拒。一轮对话用静默间隔近似：超过
+# TURN_GAP 秒没有读取就当作新的一轮。超限后只返回章节索引，让模型改用
+# offset+limit 小步跳读或直接作答。
+TURN_GAP = 180.0
+TURN_PAGES = 3
+TURN_CHARS = 30000
+BIG_PAGE = PAGE_CHARS // 2
+_TURN = {"t": 0.0, "pages": 0, "chars": 0}
+
+
+def _turn_budget(now):
+    st = _TURN
+    if now - st["t"] > TURN_GAP:
+        st["pages"] = 0
+        st["chars"] = 0
+    st["t"] = now
+    return st
+
+
 TEXT_EXTS = {
     ".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".js", ".ts",
     ".html", ".htm", ".css", ".xml", ".ini", ".toml", ".cfg", ".conf",
@@ -393,11 +413,15 @@ def resource_text(name, limit=30):
     files = list_files(name, 1000)
     if not files:
         return ""
-    lines = ["本技能目录还附带以下文件，需要时用 read_skill_file 读取："]
+    lines = ["本技能目录还附带以下文件（未随指令注入，指令提到它们时必须先用 read_skill_file 读取，不要凭空猜测内容）："]
     for rel, size in files[:limit]:
         lines.append("- %s（%.1f KB）" % (rel, size / 1024.0))
     if len(files) > limit:
         lines.append("- …等 %d 个文件" % len(files))
+    if any(size > PAGE_CHARS for _, size in files):
+        lines.append("较大的文件会分页返回并附章节索引：先读第 1 页拿到索引，再按 offset 只读当前任务需要的章节，"
+                     "不要逐页通读；同一轮对话里整页读取最多提供 %d 页，超出后只返回章节索引，"
+                     "必须改用 offset+limit≤3000 精确读取或直接作答。" % TURN_PAGES)
     return "\n".join(lines)
 
 
@@ -478,6 +502,22 @@ def read_skill_file(name, rel, offset=0, limit=0):
     limit = max(500, min(limit, MAX_READ_CHARS))
     chunk = text[offset:offset + limit]
     end = offset + len(chunk)
+    chunk_len = len(chunk)
+    st = _turn_budget(time.monotonic())
+    is_big = chunk_len > BIG_PAGE
+    if st["chars"] + chunk_len > TURN_CHARS or (is_big and st["pages"] >= TURN_PAGES):
+        hs = _headings(text)
+        idx = "\n".join("  第%d字：%s" % (p, t) for p, t in hs) or \
+            "  （未识别到章节标题；请按大致位置用 offset + 小 limit 读取）"
+        return ("技能「%s」文件 %s｜本轮已提供 %d 页、约 %d 字内容，"
+                "继续整页读取会超出模型上下文窗口、导致本轮请求被拒，所以本次不再返回新内容。\n"
+                "请从下面的章节索引中挑 1-2 个当前任务真正需要的段落，用 "
+                "{\"skill\":\"%s\",\"path\":\"%s\",\"offset\":<第几字>,\"limit\":3000} 精确读取；"
+                "或直接基于已读内容开始作答。\n【章节索引】\n%s"
+                % (name, rel, st["pages"], st["chars"], name, rel, idx))
+    st["chars"] += chunk_len
+    if is_big:
+        st["pages"] += 1
     head = "技能「%s」文件 %s｜本块 第 %d-%d 字，全文共 %d 字" % (
         name, rel, offset + 1, end, total)
     body = chunk
@@ -487,10 +527,16 @@ def read_skill_file(name, rel, offset=0, limit=0):
             idx = "\n".join("  第%d字：%s" % (p, t) for p, t in hs)
             body = "【章节索引，可按 offset 跳读】\n%s\n\n%s" % (idx, body)
     if end < total:
-        return ("%s\n\n%s\n\n还有 %d 字未读。需要续读时用 offset=%d；"
-                "不要逐页通读大文件，按章节索引只读当前任务需要的部分。"
-                % (head, body, total - end, end))
-    return "%s\n\n%s\n\n（本文件已完整读完）" % (head, body)
+        out = ("%s\n\n%s\n\n还有 %d 字未读。需要续读时用 offset=%d；"
+               "不要逐页通读大文件，按章节索引只读当前任务需要的部分。"
+               % (head, body, total - end, end))
+    else:
+        out = "%s\n\n%s\n\n（本文件已完整读完）" % (head, body)
+    if is_big and st["pages"] >= 2:
+        out += ("\n\n【本轮已连续提供 %d 页（约 %d 字）；整页额度最多 %d 页，"
+                "拿到够用的规则就立即作答，或按章节索引 offset+limit≤3000 跳读】"
+                % (st["pages"], st["chars"], TURN_PAGES))
+    return out
 
 
 def delete_skill(name):
